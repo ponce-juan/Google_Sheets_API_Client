@@ -12,13 +12,13 @@
 | T1 | Configurar API Key en Cloud Console + `02-API_SETUP.md` | 1 día | 18/11/2026 | 18/11/2026 | T0 |
 | T2 | Diseñar schema SQLite (`assets`, `assets_history`) + `01-BDD.md` | 1 día | 18/11/2026 | 18/11/2026 | T0 |
 | T3 | Implementar socket TCP manual | 2 días | 18/11/2026 | 19/11/2026 | T1 |
-| T4 | Implementar TLS con OpenSSL sobre el socket | 2 días | _(completar)_ | _(completar)_ | T3 |
-| T5 | Armar request HTTP manual (GET) + parseo de URL/ID | 1 día | _(completar)_ | _(completar)_ | T4 |
-| T6 | Parsear JSON de la respuesta + validar contra schema fijo | 2 días | _(completar)_ | _(completar)_ | T5 |
-| T7 | Persistir payload en SQLite (`assets`) | 1 día | _(completar)_ | _(completar)_ | T2, T6 |
-| T8 | Calcular hash de schema + versionado (`assets_history`) | 2 días | _(completar)_ | _(completar)_ | T7 |
-| T9 | Manejo de errores HTTP + manejo controlado de cambios de schema | 1 día | _(completar)_ | _(completar)_ | T8 |
-| T10 | Testing end-to-end + evidencia de implementación (`04-Evidencias.md`) | 2-4 días | _(completar)_ | _(completar)_ | T9 |
+| T4 | Implementar TLS con OpenSSL sobre el socket | 2 días | 20/11/2026 | 21/11/2026 | T3 |
+| T5 | Armar request HTTP manual (GET) + parseo de URL/ID | 1 día | 22/11/2026 | 22/11/2026 | T4 |
+| T6 | Parsear JSON de la respuesta + validar contra schema fijo | 2 días | 24/11/2026 | 25/11/2026 | T5 |
+| T7 | Persistir payload en SQLite (`assets`) | 1 día | 26/11/2026 | 26/11/2026 | T2, T6 |
+| T8 | Calcular hash de schema + versionado (`assets_history`) | 2 días | 27/11/2026 | 28/11/2026 | T7 |
+| T9 | Manejo de errores HTTP + manejo controlado de cambios de schema | 1 día | 29/11/2026 | 29/11/2026 | T8 |
+| T10 | Testing end-to-end + evidencia de implementación (`04-Evidencias.md`) | 2-4 días | 30/11/2026 | 02/12/2026 | T9 |
 | T11 | README final + `03-Implementacion.md` | 2 días | _(completar)_ | _(completar)_ | T9 |
 | T13 | Buffer / contingencia | 1 día | _(completar)_ | _(completar)_ | T10, T11 |
 | T12 | Entrega final | — | _(completar)_ | _(completar)_ | T13 |
