@@ -18,10 +18,10 @@
 | T7 | Persistir payload en SQLite (`assets`) | 1 día | 26/11/2026 | 26/11/2026 | T2, T6 |
 | T8 | Calcular hash de schema + versionado (`assets_history`) | 2 días | 27/11/2026 | 28/11/2026 | T7 |
 | T9 | Manejo de errores HTTP + manejo controlado de cambios de schema | 1 día | 29/11/2026 | 29/11/2026 | T8 |
-| T10 | Testing end-to-end + evidencia de implementación (`04-Evidencias.md`) | 2-4 días | 30/11/2026 | 02/12/2026 | T9 |
-| T11 | README final + `03-Implementacion.md` | 2 días | _(completar)_ | _(completar)_ | T9 |
-| T13 | Buffer / contingencia | 1 día | _(completar)_ | _(completar)_ | T10, T11 |
-| T12 | Entrega final | — | _(completar)_ | _(completar)_ | T13 |
+| T10 | Testing end-to-end + evidencia de implementación (`04-Evidencias.md`) | 2-4 días | 30/11/2026 | 01/12/2026 | T9 |
+| T11 | README final + `03-Implementacion.md` | 2 días | 01/12/2026 | 02/12/2026 | T9 |
+| T13 | Buffer / contingencia | 2 días | 02/12/2026 | 03/12/2026 | T10, T11 |
+| T12 | Entrega final | — | 05/12/2026 | 05/12/2026 | T13 |
 
 **Duración total del camino crítico:** de 15 a 17 días de esfuerzo (T1→T3→T4→T5→T6→T7→T8→T9→T10→T13→T12). T0 ya está completada y T11 corre en paralelo con T10, por lo que no alarga el camino.
 
@@ -45,5 +45,5 @@ graph LR
     T9 --> T11["T11: README final + 03-Implementacion (2d)"]
     T10 --> T13["T13: Buffer (1d)"]
     T11 --> T13
-    T13 --> T12["T12: Entrega 4/12"]
+    T13 --> T12["T12: Entrega 5/12"]
 ```

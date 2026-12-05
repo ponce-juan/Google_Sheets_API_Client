@@ -10,7 +10,7 @@ Cada bloque indica el comando ejecutado, la salida real obtenida y qué demuestr
 |---|---|
 | Sistema Operativo | KDE Neon User Edition|
 | Kernel/Arquitectura | Linux 7.0.0-43-generic x86_64 |
-| Compilador | 13.3.0 |
+| Compilador | gcc 13.3.0 |
 | Make | GNU Make 4.3 |
 | OpenSSL | 3.0.13 |
 | SQLite | 3.45.1 |
@@ -34,8 +34,23 @@ Cada bloque indica el comando ejecutado, la salida real obtenida y qué demuestr
 | T6 | Parser JSON y validación de schema | Hecho | 25/11/2026 |
 | T7 | Persistencia en SQLite | Hecho | 26/11/2026 |
 | T8 | Hash de schema y versionado | Hecho | 28/11/2026 |
-| T9 | Manejo de errores HTTP (400, 401, 403, 404, 429, 5xx) | Hecho | 29/11/2026 |
-| T10 | Ejecución completa contra una planilla real | Pendiente | |
+| T9 | Manejo de errores HTTP (400, 401, 403, 404, 429, 5xx) | Hecho | 30/11/2026 |
+| T10 | Ejecución completa contra una planilla real | Hecho | 03/12/2026 |
+
+## Criterios de aceptación y dónde se evidencian
+ 
+Los criterios son los de la sección 5 del Contrato.
+ 
+| # | Criterio | Evidencia |
+|---|---|---|
+| 1 | Resuelve el `spreadsheetId` desde una URL o un ID directo | T5 (tests de extracción) y T10.1 (ID pelado y URL con `/edit?gid=0#gid=0` contra Google) |
+| 2 | Conexión TCP + TLS exitosa contra `sheets.googleapis.com` con sockets propios | T3.2, T4.2 y T10.1 |
+| 3 | Respuesta válida de la API usando solo la API Key | T10.1 |
+| 4 | Validación contra el schema fijo y comportamiento ante un cambio (poda o finalización controlada) | T6 (poda y errores), T9 (código de salida 5) y T10.1 (campo `spreadsheetTheme` podado en una respuesta real) |
+| 5 | Almacenamiento del payload en SQLite (`assets`) | T7 y T10.2 |
+| 6 | Detecta cambio y no cambio de schema, y versiona en `assets_history` | T8 y T10.4 (misma estructura: sin historial; hash distinto: el estado anterior pasa al historial) |
+| 7 | Trazabilidad: reconstruir qué se consultó y cuándo | T10.2 (`asset_uri`, `created_at`, `updated_at`) y T10.4 (`assets_history.changed_at`) |
+| 8 | Errores HTTP (400/401/403/404/429/5xx) sin interrupción abrupta | T9 (todos los códigos, con servidor simulado) y T10.3 (400, 404 y 403 reales) |
 
 ---
 
@@ -150,6 +165,8 @@ TLS establecido con sheets.googleapis.com (IPv4 172.217.119.4)
 
 El `400 Bad Request` es esperado: la prueba pide `/` sin ID de planilla ni API Key. Lo que se verifica es el canal cifrado, no la API.
 
+Las dos IP distintas se deben a que `make test-red` ejecuta dos programas (`test_net_real` y `test_tls_real`) y cada uno resuelve el nombre por su cuenta: Google rota las direcciones.
+
 ## T5 - Pedido HTTP y armado de URL
 
 **Comando:** `make test` (parte `test_http`)
@@ -248,7 +265,7 @@ Todos los tests de base de datos pasaron.
 |---|---|
 | tablas y foreign keys | Las tablas e índice se crean (se puede repetir) y las foreign keys quedan activas. |
 | la base rechaza | JSON roto, `entity`/`provider` distintos de las constantes, hash de largo incorrecto, historial de un asset inexistente y `asset_uri` repetido: los rechaza la propia base. |
-| `ON DELETE CASCADE` | Borrar un asset borra su historial. |
+| `ON DELETE CASCADE` | 	Borrar un asset borra su historial. Se verifica dentro de la línea "la base rechaza..." de la salida. |
 | sin tablas | Si falta `--init-db`, el error lo indica. |
 | coincide con `db/schema.sql` | Las tablas del programa son exactamente las de `db/schema.sql`. |
 
@@ -257,6 +274,10 @@ Todos los tests de base de datos pasaron.
 **Comando:** `make test` (partes `test_db` y `test_app`)
  
 ```text
+ok  - primer guardado: INSERT, sin historial
+ok  - mismo hash: UPDATE de contenido y updated_at, sin historial
+ok  - hash distinto: el estado previo va al historial y recién después se actualiza
+ok  - si algo falla se deshace todo: no queda historial a medias
 ok  - consulta completa: asset nuevo, 3 campos desconocidos podados, hash esperado
 ok  - 2 -> 5 pestañas: se actualiza sin crear una versión
 ok  - campos nuevos de Google: se podan, no se versiona
@@ -333,4 +354,140 @@ La API Key nunca aparece en un mensaje de error; si Google la repitiera en su re
 
 ## T10 - Ejecución completa
 
-**Pendiente.**
+**Entorno:** consultas del 03/12/2026 contra `sheets.googleapis.com`, con la API Key restringida por IP. Las planillas de prueba son públicas ("Cualquiera con el enlace"). Las fechas de la base están en UTC; la hora de Argentina es UTC-3.
+ 
+### T10.1 Creación de las tablas y consultas
+ 
+**Comandos:**
+ 
+```bash
+./sheets_client --init-db
+./sheets_client "1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw"        # primera vez
+./sheets_client "1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw"        # segunda vez
+./sheets_client "https://docs.google.com/spreadsheets/d/1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o/edit?gid=0#gid=0"   # primera vez
+./sheets_client "https://docs.google.com/spreadsheets/d/1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o/edit?gid=0#gid=0"   # segunda vez
+```
+ 
+**Salida:**
+ 
+```text
+Base de datos lista: db/redes2.db (tablas assets y assets_history).
+ 
+Planilla:     Test-API-Client-Google-Sheets
+ID:           1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw
+schema_hash:  68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71
+Campos desconocidos descartados (1): properties.spreadsheetTheme
+Resultado:    asset nuevo guardado
+ 
+Planilla:     Test-API-Client-Google-Sheets
+ID:           1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw
+schema_hash:  68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71
+Campos desconocidos descartados (1): properties.spreadsheetTheme
+Resultado:    asset actualizado (misma estructura, sin nueva versión)
+ 
+Planilla:     Test-API-2
+ID:           1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o
+schema_hash:  68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71
+Campos desconocidos descartados (1): properties.spreadsheetTheme
+Resultado:    asset nuevo guardado
+ 
+Planilla:     Test-API-2
+ID:           1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o
+schema_hash:  68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71
+Campos desconocidos descartados (1): properties.spreadsheetTheme
+Resultado:    asset actualizado (misma estructura, sin nueva versión)
+```
+ 
+**Qué demuestra:**
+ 
+- El recorrido completo funciona contra Google real: socket TCP, TLS, `GET`, JSON, schema, hash y SQLite.
+- Acepta tanto un ID pelado como una URL con `/edit?gid=0#gid=0`.
+- Una consulta repetida no genera una versión nueva.
+- Las dos planillas dan el mismo `schema_hash`, que además coincide con el calculado de forma independiente para el fixture `ok_dos_hojas.json`: la estructura real de Google es la que modela el schema fijo.
+- El único campo desconocido que Google devolvió es `properties.spreadsheetTheme`: se poda y se informa.
+ 
+### T10.2 Contenido de la base
+ 
+**Comandos:**
+ 
+```bash
+sqlite3 db/redes2.db "SELECT id, asset_uri, title, schema_hash, created_at, updated_at FROM assets;"
+sqlite3 db/redes2.db "SELECT json_extract(meta_payload,'$.properties.title') AS titulo, json_array_length(meta_payload,'$.sheets') AS pestañas FROM assets;"
+```
+ 
+**Salida:**
+ 
+```text
+1|https://docs.google.com/spreadsheets/d/1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw|Test-API-Client-Google-Sheets|68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71|2026-12-03 13:46:56|2026-12-03 14:12:17
+2|https://docs.google.com/spreadsheets/d/1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o|Test-API-2|68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71|2026-12-03 13:49:53|2026-12-03 14:13:49
+ 
+Test-API-Client-Google-Sheets|1
+Test-API-2|3
+```
+ 
+**Qué demuestra:** hay un `asset` por planilla, con su `asset_uri` único; `updated_at` es posterior a `created_at` porque las repeticiones actualizaron la fila sin crear otra; y el `meta_payload` guardado es JSON válido con la cantidad de pestañas de cada planilla (1 y 3).
+ 
+### T10.3 Errores reales de la API
+ 
+**Comandos:**
+ 
+```bash
+SHEETS_API_KEY="AIzaSyA-Clave_Falsa_0123456789abcdefghijk" ./sheets_client 1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw
+./sheets_client 1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+./sheets_client "https://docs.google.com/spreadsheets/d/1xtIDXh4Ioa8ck34ubWO-ILVhhmj7JqPLEgkzQ6ygUnQ/edit?gid=0#gid=0"
+```
+ 
+**Salida:**
+ 
+```text
+Error: La API rechazó el pedido (HTTP 400). Revisá que el ID de la planilla y la API Key sean correctos. Detalle de Google: INVALID_ARGUMENT: API key not valid. Please pass a valid API key.
+salida: 4
+ 
+Error: Planilla no encontrada (HTTP 404). Revisá el ID. Detalle de Google: NOT_FOUND: Requested entity was not found.
+salida: 4
+ 
+Error: Acceso denegado (HTTP 403). Revisá que la planilla sea pública ("Cualquiera con el enlace"), que la API Key esté restringida a tu IP actual (IPv4) y que la Google Sheets API esté habilitada. Detalle de Google: PERMISSION_DENIED: The caller does not have permission
+salida: 4
+```
+ 
+| Caso | Cómo se provocó | Resultado |
+|---|---|---|
+| 400 | API Key con formato válido pero falsa | Error claro con el detalle de Google; código de salida 4 |
+| 404 | ID con formato válido que no existe | Error claro con el detalle de Google; código de salida 4 |
+| 403 | Planilla que no es pública | Error claro con las causas probables; código de salida 4 |
+ 
+**Qué demuestra:** los tres errores se manejan de forma controlada, con un mensaje en español y un código de salida distinto de 0, y no se guarda nada. La API Key no aparece en ningún mensaje.
+ 
+### T10.4 Versionado ante un cambio de estructura
+ 
+Google no permite provocar un cambio de estructura a pedido, así que se **simuló**: se reemplazó a mano el `schema_hash` guardado de `Test-API-2` por uno distinto, de modo que la consulta siguiente lo detecte como un cambio.
+ 
+**Comandos:**
+ 
+```bash
+sqlite3 db/redes2.db "UPDATE assets SET schema_hash = hex(zeroblob(32)) WHERE title = 'Test-API-2';"
+./sheets_client "https://docs.google.com/spreadsheets/d/1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o/edit"
+sqlite3 db/redes2.db "SELECT id, asset_id, substr(schema_hash,1,12), changed_at FROM assets_history;"
+```
+ 
+**Salida:**
+ 
+```text
+Planilla:     Test-API-2
+ID:           1juZSRlG3Gr7oaZOZxhd_qIMKSUB1Ylhi_TBZUXEWA-o
+schema_hash:  68a31354772b705a800d707119280b36bc7b13265ba368ab419e7cfdb8cd8e71
+Campos desconocidos descartados (3): properties.spreadsheetTheme, sheets[].properties.gridProperties.frozenRowCount, sheets[].merges
+Resultado:    asset actualizado: cambió la estructura, el estado anterior pasó al historial
+ 
+1|1|FakeHash772b|2026-12-03 14:07:52
+2|2|000000000000|2026-12-03 14:28:18
+```
+ 
+**Qué demuestra:**
+ 
+- Al detectar un hash distinto, el estado anterior (con su hash, `000000000000...`) pasó a `assets_history` y recién después se actualizó `assets`.
+- Quedó la fila `2|2|000000000000`, asociada al asset 2 (`Test-API-2`).
+- La fila 1 es de una prueba manual anterior sobre el asset 1, hecha con un hash escrito a mano (`FakeHash...`). Prueba el mismo mecanismo.
+ 
+**Otra observación:** entre la primera y esta corrida de `Test-API-2` cambió la cantidad de campos desconocidos (de 1 a 3): Google devolvió además `sheets[].merges` y `gridProperties.frozenRowCount`. Se podaron y el `schema_hash` real no cambió, es decir que los campos desconocidos no generan versión.
+ 

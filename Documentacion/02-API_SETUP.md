@@ -95,7 +95,7 @@ Respuesta esperada (HTTP 200):
 | 404 | `Requested entity was not found.` | El ID no existe | Revisar el ID |
 | 429 | `Quota exceeded...` | Demasiadas consultas por minuto | Esperar y reintentar |
 
-El primer 403 de la tabla es el que se observó en este proyecto; el resto son los mensajes esperables de la API y no todos se reprodujeron.
+Se observaron en este proyecto el 403 por restricción de IP, el 400 (key inválida), el 404 (ID inexistente) y el 403 por planilla no pública (ver T10.3 en 04-Evidencias). El 403 por API no habilitada y el 429 son los mensajes esperables de la API y no se reprodujeron.
 
 Estos códigos son los que el cliente debe manejar sin interrumpirse (criterio de aceptación 8 del Contrato).
 
@@ -111,5 +111,5 @@ Entrá a *Credentials*, eliminá la key o regenerala, y actualizá `SHEETS_API_K
 | Fecha de creación de la key | 18/11/26 |
 | API habilitada | Google Sheets API |
 | Restricción de API | Solo Google Sheets API |
-| Restricción de aplicación | IP addresses(ejemplo): 181.230.0.0/16 |
-| Spreadsheet de prueba | https://docs.google.com/spreadsheets/d/1KUzlsIPNddBoDurk0tckXVn990qVnD8ztav57HQh-Yw |
+| Restricción de aplicación | IP addresses: un bloque `/16` (restricción activa, verificada en Cloud Console el 03/12/2026) |
+| Spreadsheet de prueba | `Test-API-Client-Google-Sheets` (1 pestaña) y `Test-API-2` (3 pestañas), ambas públicas ("Cualquiera con el enlace") |

@@ -36,8 +36,8 @@ Aparte de la glibc, el proyecto usa:
 No usa ninguna otra librería externa. Quedan dentro de la glibc o son código propio:
 
 - **Sockets TCP** (`socket`, `connect`) y **resolución DNS** (`getaddrinfo`, pidiendo IPv4 con `AF_INET` porque la restricción de la API Key es sobre IPv4): glibc.
-- **Armado y lectura de HTTP/1.1**: código propio.
-- **Parser JSON mínimo**: código propio (`src/json.c`).
+- **Armado y lectura de HTTP/1.1**: código propio (`src/http.c`), sobre el canal que abre `src/tls.c`.
+- **Parser JSON, validación del schema y poda**: código propio (`src/json.c`, `src/schema.c`).
 
 ## Requisitos previos
 
@@ -61,6 +61,14 @@ export SHEETS_API_KEY="tu-api-key"      # la key nunca va en el código ni en el
 ./sheets_client "https://docs.google.com/spreadsheets/d/<ID>/edit"
 ```
 
+Otros objetivos del `Makefile`:
+
+```bash
+make test        # tests locales, sin internet
+make test-red    # pruebas con conexión real a sheets.googleapis.com (necesita internet)
+make clean       # borra build/ y ./sheets_client
+```
+
 ## Comandos CLI
 
 | Comando | Descripción |
@@ -71,6 +79,19 @@ export SHEETS_API_KEY="tu-api-key"      # la key nunca va en el código ni en el
 | `./sheets_client --help` | Muestra la ayuda. |
 
 La API Key se lee de la variable de entorno `SHEETS_API_KEY`.
+
+### Códigos de salida
+
+| Código | Significado |
+|---|---|
+| 0 | Todo bien. |
+| 2 | Uso incorrecto: argumentos, ID o URL inválidos, API Key ausente o con formato inválido. |
+| 3 | Error de red o TLS: no conecta, certificado no confiable, no hay respuesta. |
+| 4 | La API respondió con error (400, 401, 403, 404, 429, 5xx). |
+| 5 | Datos inválidos: la respuesta no es JSON, no cumple el schema fijo o es de otra planilla. |
+| 6 | Error de base de datos (por ejemplo, faltan las tablas: ejecutar `--init-db`). |
+
+En cualquier error no se guarda nada en la base.
 
 ## Flujo de la aplicación
 
@@ -108,55 +129,68 @@ Leer respuesta
 
 ## Modelo de tests
 
-Sin frameworks externos: `assert.h` (glibc) y un `make test`.
+Sin frameworks externos: un macro propio `CHECK` (`tests/check.h`) que imprime `ok  - ...` o
+`FALLA - ...` y hace que el programa termine con error. Cada módulo tiene su programa de test
+en `tests/`; `make test` los compila y ejecuta todos (7 programas), sin internet.
 
-| Nivel | Qué cubre |
-|---|---|
-| **Unitarios** | Extracción del ID (URL válida, ID pelado, entrada inválida). Parser JSON (válido, truncado, mal formado). Validación y poda del schema. Hash estable: misma estructura da el mismo hash, otra cantidad de pestañas da el mismo hash, un campo nuevo o un tipo distinto da otro hash. |
-| **Base de datos** | SQLite en memoria (`:memory:`): insert, update sin historial y update con historial. |
-| **Con fixtures, sin red** | Respuestas JSON guardadas en `tests/fixtures/`: normal, sin `properties.title`, con un campo nuevo, con un tipo cambiado. |
-| **End-to-end manual** | Contra la API real con una spreadsheet pública. Se verifican spreadsheet privada (403), ID inexistente (404) y key inválida (400). Las capturas van a la evidencia. |
+| Nivel | Programa | Qué cubre |
+|---|---|---|
+| **Red y TLS** | `test_net`, `test_tls` | Socket TCP (conexión, puerto cerrado, DNS que falla, IPv6 rechazado, timeout). TLS contra un servidor local: handshake, certificado no confiable, nombre que no coincide, servidor sin TLS. |
+| **JSON y schema** | `test_json`, `test_schema` | Parser (válidos, 26 entradas inválidas, profundidad). Validación y poda con los fixtures de `tests/fixtures/`. Hash estable: mismo hash con distinta cantidad de pestañas o distintos valores; otro hash si un campo opcional aparece o desaparece. |
+| **HTTP** | `test_http` | Extracción del ID (URL, ID pelado, entradas hostiles), armado del pedido, interpretación de la respuesta (`Content-Length`, chunked, sin largo, cortada). |
+| **Base de datos** | `test_db` | SQLite en memoria: tablas, `CHECK`, foreign keys, `ON DELETE CASCADE`, insert, update sin historial, update con historial y `ROLLBACK`. |
+| **Punta a punta, sin red** | `test_app` | El flujo completo contra un servidor TLS local que imita a Google (`tests/fake_google.h`): consulta correcta, versionado, errores HTTP, datos inválidos y códigos de salida. |
+| **Con red real** | `test_net_real`, `test_tls_real` (`make test-red`) | Conexión TCP y TLS a `sheets.googleapis.com:443`. |
+| **Manual con la API real** | `./sheets_client` | Dos planillas públicas, consulta repetida, y errores 400, 404 y 403. Las salidas van a la evidencia. |
+
+Los tests también se verificaron con AddressSanitizer y UBSan (`-fsanitize=address,undefined`).
+Las salidas reales están en [`Documentacion/04-Evidencias.md`](Documentacion/04-Evidencias.md).
 
 ## Estructura del proyecto
 
 ```text
-sheets-client/
+Google_sheets_API_Client/
 ├── Makefile
 ├── README.md
 ├── contrato.md
 ├── workplan.md
-├── .gitignore              # excluye *.db y cualquier archivo con la key
+├── .gitignore              # excluye build/, sheets_client, *.db y archivos con la key
 ├── db/
-│   └── schema.sql
+│   └── schema.sql          # se embebe en el binario al compilar; redes2.db se crea acá
 ├── src/
-│   ├── main.c              # orquesta el flujo
-│   ├── cli.c/.h            # argumentos y extracción del spreadsheetId
-│   ├── net.c/.h            # socket TCP + TLS (OpenSSL)
-│   ├── http.c/.h           # armado del request y lectura de la respuesta
-│   ├── json.c/.h           # parser JSON mínimo
+│   ├── main.c              # CLI: argumentos y códigos de salida
+│   ├── app.c/.h            # flujo completo: ID → red → JSON → schema → hash → SQLite
+│   ├── net.c/.h            # socket TCP (getaddrinfo, connect con timeout)
+│   ├── tls.c/.h            # TLS con OpenSSL sobre ese socket
+│   ├── http.c/.h           # extracción del ID, pedido GET y lectura de la respuesta
+│   ├── json.c/.h           # parser y serializador JSON
 │   ├── schema.c/.h         # validación, poda y schema_hash
 │   └── db.c/.h             # SQLite: assets y assets_history
 ├── tests/
-│   ├── test_*.c
-│   └── fixtures/
+│   ├── check.h             # macro CHECK
+│   ├── fake_google.h       # servidor TLS local que imita a Google
+│   ├── test_net.c  test_tls.c  test_json.c  test_schema.c
+│   ├── test_http.c  test_db.c  test_app.c      # make test
+│   ├── test_net_real.c  test_tls_real.c        # make test-red
+│   └── fixtures/           # JSON de ejemplo y certificado autofirmado de prueba
 ├── Documentacion/
 │   ├── 01-BDD.md
 │   ├── 02-API_SETUP.md
 │   ├── 03-Implementacion.md
 │   └── 04-Evidencias.md
-└── images/                 # capturas de evidencia
+└── build/                  # generado por make (no se versiona)
 ```
 
 ## Documentación
 
 | Documento | Contenido |
 |---|---|
-| [Contrato](contrato.md) | Compromiso formal del proyecto |
-| [Workplan](workplan.md) | Tareas, fechas, tiempos y diagrama PERT |
-| `Documentacion/01-BDD.md` | Análisis de la base de datos |
-| `Documentacion/02-API_SETUP.md` | Configuración de la API Key y la restricción de IP `/16` |
-| `Documentacion/03-Implementacion.md` | Arquitectura, artefactos y decisiones |
-| `Documentacion/04-Evidencias.md` | Tests, salidas y capturas, un apartado por criterio de aceptación |
+| [Contrato](Contrato.md) | Compromiso formal del proyecto |
+| [Workplan](Workplan.md) | Tareas, fechas, tiempos y diagrama PERT |
+| [Base de datos](Documentacion/01-BDD.md) | Análisis de la base de datos |
+| [API Setup](Documentacion/02-API_SETUP.md) | Configuración de la API Key y la restricción de IP `/16` |
+| [Implementacion](Documentacion/03-Implementacion.md) | Arquitectura, artefactos y decisiones |
+| [Evidencias](Documentacion/04-Evidencias.md) | Tests, salidas y un apartado por criterio de aceptación |
 
 De forma opcional, las decisiones de arquitectura se registran como ADR (Architecture Decision Record), uno por decisión.
 
@@ -223,8 +257,8 @@ Sitio oficial: <https://console.cloud.google.com/>.
 | --------------- | --------- | ------------------------ | ----------- |
 | `spreadsheetId` | path      | ID de la spreadsheet     | Sí          |
 | `key`           | query     | `<API_KEY>`               | Sí          |
-| `fields`        | query     | acota los campos de la respuesta (ej. `properties,sheets.properties`) | No |
-| `includeGridData` | query   | `false` (default) — si fuera `true`, trae también valores de celdas, lo cual queda **fuera de alcance** | No |
+| `fields`        | query     | acota los campos de la respuesta. **El cliente no lo envía**: pide la metadata completa y filtra con el schema fijo | No |
+| `includeGridData` | query   | `false` (default). **El cliente no lo envía**; si fuera `true`, traería valores de celdas, lo cual queda **fuera de alcance** | No |
 
 **Input del cliente.** El programa recibe una URL de Sheets o un ID pelado. Se
 extrae el `spreadsheetId` de cualquiera de estos formatos:
@@ -296,7 +330,7 @@ Aunque `meta_payload` es polimórfico, solo se acepta guardar una respuesta que 
 Qué hace el programa si Google cambia el formato:
 
 - **Falta un campo obligatorio, o un campo conocido llega con otro tipo** → finaliza con un mensaje de error claro y un código de salida distinto de 0. No se guarda nada.
-- **Aparece un campo desconocido** → se poda (no se guarda), se informa por consola y no genera una versión nueva.
+- **Aparece un campo desconocido** → se poda (no se guarda), se informa por consola y no genera una versión nueva. Es normal verlo en cada consulta: Google devuelve campos que el schema no modela (por ejemplo `properties.spreadsheetTheme`, `sheets[].merges`) y, dentro de `gridProperties`, solo se conservan `rowCount` y `columnCount`, por lo que `frozenRowCount` también se poda.
 - **Un campo opcional aparece o desaparece** → no es un error: cambia el `schema_hash` y por lo tanto se versiona.
 
 ---
@@ -312,7 +346,7 @@ La respuesta del API se proyecta sobre la tabla `assets`:
 | `entity`       | `"spreadsheet"` (constante)                                       |
 | `provider`     | `"google_sheets"` (constante)                                     |
 | `schema_hash`  | SHA-256 (hex) de la estructura del payload validado: rutas de campos + tipos, sin valores |
-| `meta_payload` | JSON validado de la respuesta (`properties` + `sheets`), sin campos desconocidos           |
+| `meta_payload` | JSON validado de la respuesta (`spreadsheetId`, `spreadsheetUrl`, `properties` y `sheets`), sin campos desconocidos |
 | `created_at`   | Gestionado por la DB                                              |
 | `updated_at`   | `DEFAULT` al insertar; el programa lo actualiza en cada `UPDATE`                        |
 
@@ -356,7 +390,7 @@ CREATE TABLE IF NOT EXISTS assets_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id INTEGER NOT NULL,
     history_payload TEXT NOT NULL
-        CHECK(json_valid(history_payload)), -- Snapshot JSON completo de la fila antes de mutar
+        CHECK(json_valid(history_payload)), -- Copia del meta_payload anterior, antes de mutar
     schema_hash TEXT NOT NULL
         CHECK(length(schema_hash) = 64), -- Hash de la estructura que tenía ese snapshot
     changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -384,5 +418,11 @@ La base SQLite es un archivo (por defecto `db/redes2.db`, configurable con `--db
 Las tablas se crean con `./sheets_client --init-db`, que ejecuta la definición de
 `db/schema.sql`; todas las sentencias usan `IF NOT EXISTS`, así que puede correrse más
 de una vez sin riesgo. La API Key debe generarse y restringirse por IP (`/16`) en
-Google Cloud Console antes de la primera ejecución. La capa de persistencia y el
-cliente HTTP/TLS en C se implementan siguiendo el [workplan](workplan.md).
+Google Cloud Console antes de la primera ejecución.
+
+El cliente está implementado: socket TCP, TLS, HTTP, JSON, schema fijo, hash y
+persistencia con versionado, probado con `make test` y contra la API real. La
+arquitectura y las decisiones están en
+[`Documentacion/03-Implementacion.md`](Documentacion/03-Implementacion.md) y las
+salidas de las pruebas en [`Documentacion/04-Evidencias.md`](Documentacion/04-Evidencias.md).
+El plan de trabajo está en el [workplan](workplan.md).

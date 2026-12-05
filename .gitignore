@@ -66,3 +66,4 @@ info.txt
 # Compilation
 .vscode
 build/
+sheets_client
